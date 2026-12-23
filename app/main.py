@@ -9,6 +9,10 @@ from collections.abc import Mapping
 
 from fastapi import FastAPI
 
+from app.db import initialise
+from app.errors import install_error_handlers
+from app.routes import router
+
 DEFAULT_DATABASE_PATH = "parking.db"
 
 
@@ -27,6 +31,9 @@ def create_app(database_path: str | os.PathLike[str] | None = None) -> FastAPI:
         version="0.1.0",
     )
     app.state.database_path = os.fspath(database_path)
+    initialise(app.state.database_path)
+    install_error_handlers(app)
+    app.include_router(router)
 
     @app.get("/health")
     def health() -> Mapping[str, str]:

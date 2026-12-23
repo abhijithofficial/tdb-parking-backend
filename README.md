@@ -29,8 +29,23 @@ uvicorn app.main:app --reload
 
 The API is served at `http://127.0.0.1:8000`. Interactive docs are at
 `/docs`. The default SQLite file is `parking.db` in the working directory.
-Set `PARKING_DATABASE_PATH` to use another file. `GET /health` returns
-`{"status": "ok"}`.
+Set `PARKING_DATABASE_PATH` to use another file.
+
+`GET /health` returns `{"status": "ok"}`.
+
+Window date and start time are Asia/Kolkata wall-clock values. A booking
+stores one space per vehicle registration. `sold` never exceeds `capacity`,
+and `remaining` is `capacity - sold`.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/windows \
+  -H 'content-type: application/json' \
+  -d '{"ground_code":"nlk","date":"2026-04-10","start_time":"06:00","capacity":10}'
+
+curl -s -X POST http://127.0.0.1:8000/windows/1/bookings \
+  -H 'content-type: application/json' \
+  -d '{"name":"Asha Nair","phone":"9876543210","vehicles":["kl01ab1001","kl01ab1002","kl01ab1003"]}'
+```
 
 ## Test
 
