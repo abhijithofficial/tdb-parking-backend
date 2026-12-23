@@ -4,7 +4,7 @@ import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
 
 from app.errors import ApiError
 from app.pdf_confirmation import render_confirmation_pdf
@@ -13,6 +13,7 @@ from app.schemas import (
     BookingCreate,
     BookingResponse,
     ErrorResponse,
+    VerificationResponse,
     WindowCreate,
     WindowResponse,
 )
@@ -21,6 +22,8 @@ from app.verification import (
     confirmation_access_token,
     generated_stamp,
     prepare_confirmation,
+    render_verification_html,
+    verify_booking,
 )
 
 router = APIRouter()
@@ -203,6 +206,42 @@ def read_confirmation(
     )
 
 
+@router.get(
+    "/verify/{token}",
+    response_model=None,
+    responses={
+        200: {"model": VerificationResponse, "description": "Current gate check."},
+        404: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+def read_verification(token: str, request: Request) -> Response:
+    """Read-only check for a scanned QR code. The booking is not modified."""
+    view = verify_booking(
+        request.app.state.database_path,
+        token,
+        request.app.state.clock,
+    )
+    headers = {"Cache-Control": "no-store"}
+    if _wants_html(request):
+        return HTMLResponse(render_verification_html(view), headers=headers)
+    body = VerificationResponse(
+        valid=view.valid,
+        receipt=view.receipt,
+        ground_code=view.ground_code,
+        date=view.service_date,
+        start_time=view.start_time,
+        spaces=view.spaces,
+        status=view.status,
+    )
+    return Response(
+        content=body.model_dump_json(),
+        media_type="application/json",
+        headers=headers,
+    )
+
+
 def _confirmation_header(body: str) -> dict[str, str]:
     try:
         payload = json.loads(body)
@@ -215,3 +254,9 @@ def _confirmation_header(body: str) -> dict[str, str]:
     if not token:
         return {}
     return {"X-Confirmation-Token": token}
+
+
+def _wants_html(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    first = accept.split(",")[0].split(";")[0].strip().lower()
+    return first in {"text/html", "application/xhtml+xml"}

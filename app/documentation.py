@@ -22,7 +22,7 @@ Portals and gate counters share a SQLite capacity ledger. Each vehicle takes one
 2. Use its `id` to reserve one or more spaces. Send an `Idempotency-Key` for safe retries.
 3. Look up the booking by its own `id` or read the window to check remaining capacity.
 4. Cancel before the window starts to release spaces. The receipt stays with the booking.
-5. Download `GET /bookings/{id}/confirmation.pdf` with the `X-Confirmation-Token` from the booking response.
+5. Download `GET /bookings/{id}/confirmation.pdf` with the `X-Confirmation-Token` from the booking response. The QR code opens `GET /verify/{token}`, which reads the current status and does not change the booking.
 
 Receipts use `GROUND/YYYY-YY/NNNNNN`. Each ground and financial year starts at `000001`.
 The year follows the server creation time in Asia/Kolkata, from 1 April through 31 March.
@@ -38,6 +38,7 @@ TAGS = [
     "Parking Bookings",
     "Cancellations",
     "Confirmation",
+    "Entry verification",
 ]
 SWAGGER = {
     "tryItOutEnabled": True,
@@ -229,6 +230,32 @@ def _document_confirmation(paths):
             configuration_error="PARKING_PUBLIC_BASE_URL is not configured.",
             internal_error="An unexpected error occurred.")
     _errors(pdf, 503, "Database busy", database_busy="The database is busy. Retry the download.")
+
+    verify = paths["/verify/{token}"]["get"]
+    verify.update(
+        tags=["Entry verification"],
+        summary="Check a booking from its QR code",
+        description=(
+            "Read-only gate check. The token is the opaque value in the QR code, "
+            "not the booking ID and not the confirmation token. "
+            "The response omits the pilgrim name, phone, and vehicle numbers. "
+            "`CANCELLED` is not valid for entry. An `ACTIVE` booking checked at or "
+            "after the window start is reported as `EXPIRED` without changing the "
+            "stored row or the spaces held. "
+            "A browser that asks for HTML receives a small phone page. "
+            "Other clients receive JSON. Responses are not stored by caches."
+        ),
+    )
+    for param in verify.get("parameters", []):
+        if param.get("name") == "token":
+            param.update(
+                description="Opaque token from the confirmation QR code.",
+                example="opaque-token",
+            )
+    verify["responses"].pop("422", None)
+    _errors(verify, 404, "Unknown token", verification_not_found="Verification token not found.")
+    _errors(verify, 500, "Unexpected failure", internal_error="An unexpected error occurred.")
+    _errors(verify, 503, "Database busy", database_busy="The database is busy. Retry the verification.")
 
 
 def install_documentation(app: FastAPI) -> None:
