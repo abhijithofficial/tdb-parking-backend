@@ -1,0 +1,38 @@
+"""Application entry point.
+
+Uvicorn loads the module-level ``app`` object. Tests call ``create_app``
+with a database path of their own.
+"""
+
+import os
+from collections.abc import Mapping
+
+from fastapi import FastAPI
+
+DEFAULT_DATABASE_PATH = "parking.db"
+
+
+def create_app(database_path: str | os.PathLike[str] | None = None) -> FastAPI:
+    """Build the API.
+
+    ``database_path`` selects the SQLite file for this process. When it is
+    omitted, ``PARKING_DATABASE_PATH`` is used, then ``parking.db``.
+    """
+    if database_path is None:
+        database_path = os.environ.get("PARKING_DATABASE_PATH", DEFAULT_DATABASE_PATH)
+
+    app = FastAPI(
+        title="TDB Parking Booking",
+        summary="Shared parking capacity for portals and gate counters.",
+        version="0.1.0",
+    )
+    app.state.database_path = os.fspath(database_path)
+
+    @app.get("/health")
+    def health() -> Mapping[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()
