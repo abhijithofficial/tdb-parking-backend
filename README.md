@@ -54,7 +54,7 @@ Errors use one JSON shape: `{"error": {"code": "...", "message": "..."}}`.
 ## Business assumptions
 
 - Window date and start time are Asia/Kolkata wall-clock values. `06:00` and `06:00:00` are the same window.
-- A booking stores one space per vehicle registration. Registrations are trimmed and uppercased. Duplicates in one request are rejected. Internal spaces in a registration are kept. The same registration cannot be active twice on one window. A different registration can book that window while spaces remain. Cancellation frees the registration for another booking. The same registration can book a different window.
+- A booking stores one space per vehicle registration. Registrations are trimmed and uppercased. Duplicates in one request are rejected. Internal spaces in a registration are kept. A registration on an active booking cannot be booked again on the same window or on another window. A different registration can book while spaces remain. Cancellation frees the registration for another booking.
 - The pilgrim name is trimmed and must be non-blank. The phone is trimmed, may start with `+`, and must contain 8 to 15 digits. It is stored as trimmed and is not reformatted.
 - A ground code is trimmed and uppercased. A slash is rejected because the receipt uses `/` as its separator.
 - The financial year comes from the server time when the booking is stored, in Asia/Kolkata. It does not come from the parking date. The year runs from 1 April through 31 March. `31 March 2027 23:59:59` is `2026-27`. `1 April 2027 00:00:00` is `2027-28`.

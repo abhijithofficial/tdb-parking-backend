@@ -161,7 +161,7 @@ def test_one_window_accepts_a_new_vehicle_and_rejects_a_repeat(client) -> None:
     )
     assert_error(overlap, 409, "vehicle_already_booked")
     assert overlap.json()["error"]["message"] == (
-        "Vehicles KL01AB1002, KL01AB1001 are already booked on this window."
+        "Vehicles KL01AB1002, KL01AB1001 are already booked."
     )
 
     fresh = client.post(
@@ -183,14 +183,16 @@ def test_one_window_accepts_a_new_vehicle_and_rejects_a_repeat(client) -> None:
         },
         headers={"Idempotency-Key": "asha-other-day"},
     )
-    assert other_day.status_code == 201
+    assert_error(other_day, 409, "vehicle_already_booked")
+    assert other_day.json()["error"]["message"] == "Vehicle KL01AB1001 is already booked."
     assert client.get("/windows/1").json()["sold"] == 3
+    assert client.get(f"/windows/{other.json()['id']}").json()["sold"] == 0
     connection = sqlite3.connect(client.database_path)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] == 3
+        assert connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] == 2
         assert connection.execute(
             "SELECT last_value FROM receipt_counters"
-        ).fetchone()[0] == 3
+        ).fetchone()[0] == 2
     finally:
         connection.close()
 
