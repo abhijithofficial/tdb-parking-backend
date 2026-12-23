@@ -127,8 +127,17 @@ def create_booking(
         connection.commit()
     except ApiError:
         raise
+    except sqlite3.OperationalError as exc:
+        _rollback(connection)
+        if _is_database_contention(exc):
+            raise ApiError(
+                503,
+                "database_busy",
+                "The database is busy. Retry the booking.",
+            ) from None
+        raise
     except Exception:
-        connection.rollback()
+        _rollback(connection)
         raise
     finally:
         connection.close()
@@ -178,6 +187,18 @@ def get_booking(database_path: str, booking_id: int) -> BookingResponse:
         spaces=row["spaces"],
         created_at=row["created_at"],
     )
+
+
+def _is_database_contention(exc: sqlite3.OperationalError) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _rollback(connection: sqlite3.Connection) -> None:
+    try:
+        connection.rollback()
+    except sqlite3.OperationalError:
+        return
 
 
 def _window_from_row(row: sqlite3.Row) -> WindowResponse:

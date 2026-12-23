@@ -18,6 +18,7 @@ _ERRORS = {
     409: {"model": ErrorResponse},
     422: {"model": ErrorResponse},
     500: {"model": ErrorResponse},
+    503: {"model": ErrorResponse},
 }
 
 
@@ -61,6 +62,7 @@ def post_booking(
     body: BookingCreate,
     database_path: str = Depends(get_database_path),
 ) -> BookingResponse:
+    # Sync handler: blocking SQLite work runs in a worker thread.
     return create_booking(database_path, window_id, body)
 
 
