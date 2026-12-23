@@ -1,10 +1,15 @@
 """SQLite connection and schema.
 
-Each call opens its own connection. Transactions are started explicitly
-with BEGIN IMMEDIATE, so isolation_level is autocommit.
+Each call opens its own connection and closes it in the same thread.
+There is no shared connection and no process-wide lock. Transactions are
+started explicitly with BEGIN IMMEDIATE, so isolation_level is autocommit.
+A writer that finds the file locked waits up to BUSY_TIMEOUT_SECONDS.
 """
 
 import sqlite3
+
+BUSY_TIMEOUT_SECONDS = 10.0
+BUSY_TIMEOUT_MILLISECONDS = 10_000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parking_windows (
@@ -35,11 +40,15 @@ CREATE TABLE IF NOT EXISTS booking_vehicles (
 
 
 def connect(database_path: str) -> sqlite3.Connection:
-    connection = sqlite3.connect(database_path, timeout=5.0)
+    connection = sqlite3.connect(
+        database_path,
+        timeout=BUSY_TIMEOUT_SECONDS,
+        check_same_thread=True,
+    )
     connection.row_factory = sqlite3.Row
     connection.isolation_level = None
     connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA busy_timeout = 5000")
+    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MILLISECONDS}")
     connection.execute("PRAGMA journal_mode = WAL")
     return connection
 
