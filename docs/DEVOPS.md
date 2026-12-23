@@ -36,6 +36,11 @@ export PARKING_PORT=18080
 | OpenAPI JSON | http://127.0.0.1:8000/openapi.json |
 
 The image includes the application modules and the custom Swagger stylesheet.
+Pass `PARKING_PUBLIC_BASE_URL` and `PARKING_CONFIRMATION_SECRET` in the
+environment before downloading a confirmation PDF. Compose forwards those
+variables when they are set in the shell. An empty value leaves health and
+booking routes working and makes the PDF route report `configuration_error`.
+Do not put a real secret in the Compose file.
 Use synthetic data when trying requests in Swagger UI. Writes use the same
 SQLite database as other API clients.
 

@@ -18,6 +18,7 @@ only.
 - Uvicorn
 - Pytest and HTTPX
 - Swagger UI and ReDoc
+- ReportLab and Segno for the confirmation PDF and its QR code
 - Docker Compose for a local container. The workflow builds that image and does not deploy it.
 
 ## Architecture and design decisions
@@ -216,6 +217,49 @@ next success continues at the next number. Cancellation does not reuse or
 replace the receipt. An older database is numbered in `created_at` then `id`
 order, including cancellations, and its counters are never lowered.
 
+## Booking confirmation PDF
+
+Set two environment variables before downloading a confirmation. The base URL is whatever public origin serves this API. The secret is private, at least 16 characters, and signs the PDF access token. Neither value is hardcoded.
+
+```bash
+export PARKING_PUBLIC_BASE_URL=https://parking.example
+export PARKING_CONFIRMATION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+```
+
+Creating a booking, replaying its idempotency key, or reading the booking returns `X-Confirmation-Token`. Keep that header. It is not the QR token and it is not the booking id.
+
+```bash
+curl -sD /tmp/booking.headers -o /tmp/booking.json \
+  -X POST http://127.0.0.1:8000/windows/1/bookings \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: booking-asha-001' \
+  -d '{"name":"Asha Nair","phone":"9876543210","vehicles":["kl01ab1001"]}'
+
+token=$(awk -F': ' 'tolower($1)=="x-confirmation-token" {print $2}' /tmp/booking.headers | tr -d '\r')
+
+curl -fsS -D - -o parking-confirmation.pdf \
+  -H "X-Confirmation-Token: $token" \
+  http://127.0.0.1:8000/bookings/1/confirmation.pdf
+```
+
+The PDF is A4, marked as an assessment prototype, and includes the receipt, ground, date, start time in IST, spaces, pilgrim name, masked phone, vehicles, status, and a QR code. A repeat download reprints the same QR code. It does not create a booking, take another receipt, or change `sold`.
+
+The QR code contains only `{PARKING_PUBLIC_BASE_URL}/verify/{token}`. The token is random. Its hash is stored on the booking. The raw token is kept so the next PDF can print the same code. The URL does not include the pilgrim's name, phone, or the numeric booking id.
+
+## Entry verification
+
+`GET /verify/{token}` is read-only. A phone that asks for HTML gets a short page. Other clients get JSON:
+
+```bash
+curl -s https://parking.example/verify/PASTE_TOKEN
+```
+
+The JSON fields are `valid`, `receipt`, `ground_code`, `date`, `start_time`, `spaces`, and `status`. There is no name, phone, or vehicle list.
+
+`valid` is true only when the stored status is `ACTIVE` and the check happens before the window start. A cancelled booking stays `CANCELLED` and is not valid for entry, including after the start. An active booking checked at or after the start is reported as `EXPIRED`. That word is not stored, and the check does not release spaces. Scanning does not cancel the booking.
+
+An unknown token is HTTP 404 `verification_not_found`. A missing or wrong confirmation token on the PDF route is HTTP 403 `confirmation_forbidden`.
+
 ## Known limitations
 
 - One SQLite file is the ledger. Run every writer against that same file on one machine.
@@ -225,7 +269,9 @@ order, including cancellations, and its counters are never lowered.
 - `capacity` uses a normal Pydantic integer. JSON `true` is accepted as `1`.
 - The idempotency fingerprint does not fold phone spaces, hyphens, or letter case of the key.
 - The receipt sequence can grow past six digits. It does not wrap at `999999`.
-- The Docker image installs the single `requirements.txt`, which includes pytest.
+- The Docker image installs the single `requirements.txt`, which includes pytest and the QR decoder used by the tests.
+- The confirmation PDF needs `PARKING_PUBLIC_BASE_URL` and `PARKING_CONFIRMATION_SECRET`. The QR check is useful only when a phone can open that base URL.
+- An `EXPIRED` verification does not free the spaces. Cancellation after the window start is still rejected.
 
 ## Local files
 

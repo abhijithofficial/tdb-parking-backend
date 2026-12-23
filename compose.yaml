@@ -5,6 +5,8 @@ services:
       - "127.0.0.1:${PARKING_PORT:-8000}:8000"
     environment:
       PARKING_DATABASE_PATH: /data/parking.db
+      PARKING_PUBLIC_BASE_URL: ${PARKING_PUBLIC_BASE_URL:-}
+      PARKING_CONFIRMATION_SECRET: ${PARKING_CONFIRMATION_SECRET:-}
     volumes:
       - parking-data:/data
     restart: unless-stopped
