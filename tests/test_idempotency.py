@@ -122,7 +122,11 @@ def test_a_failed_attempt_is_not_cached(client) -> None:
 def test_calls_without_a_key_are_new_bookings(client) -> None:
     window_id = client.post("/windows", json=WINDOW).json()["id"]
     first = client.post(f"/windows/{window_id}/bookings", json=BOOKING)
-    second = client.post(f"/windows/{window_id}/bookings", json=BOOKING)
+    second = client.post(
+        f"/windows/{window_id}/bookings",
+        json={**BOOKING, "vehicles": ["kl07bb0001", "kl07bb0002"]},
+    )
+    repeat = client.post(f"/windows/{window_id}/bookings", json=BOOKING)
     blank = client.post(
         f"/windows/{window_id}/bookings",
         json=BOOKING,
@@ -131,6 +135,8 @@ def test_calls_without_a_key_are_new_bookings(client) -> None:
     assert first.status_code == 201
     assert second.status_code == 201
     assert first.json()["id"] != second.json()["id"]
+    assert repeat.status_code == 409
+    assert repeat.json()["error"]["code"] == "vehicle_already_booked"
     assert blank.status_code == 422
     assert blank.json()["error"]["code"] == "validation_error"
     assert client.get(f"/windows/{window_id}").json()["sold"] == 4
