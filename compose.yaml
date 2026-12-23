@@ -1,0 +1,30 @@
+services:
+  parking-api:
+    build: .
+    ports:
+      - "127.0.0.1:${PARKING_PORT:-8000}:8000"
+    environment:
+      PARKING_DATABASE_PATH: /data/parking.db
+      PARKING_PUBLIC_BASE_URL: ${PARKING_PUBLIC_BASE_URL:-}
+      PARKING_CONFIRMATION_SECRET: ${PARKING_CONFIRMATION_SECRET:-}
+    volumes:
+      - parking-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json
+          from urllib.request import urlopen
+          with urlopen("http://127.0.0.1:8000/health", timeout=3) as response:
+              if response.status != 200 or json.load(response).get("status") != "ok":
+                  raise SystemExit(1)
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  parking-data:

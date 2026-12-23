@@ -169,6 +169,25 @@ class BookingResponse(BaseModel):
     )
 
 
+class VerificationResponse(BaseModel):
+    """Read-only gate check. It has no pilgrim name, phone, or vehicle list."""
+
+    valid: bool = Field(description="True only while the booking is ACTIVE and the window has not started.")
+    receipt: str
+    ground_code: str
+    date: Date
+    start_time: WallTime
+    spaces: int
+    status: str = Field(
+        description=(
+            "ACTIVE before the window start. "
+            "CANCELLED after a successful cancellation. "
+            "EXPIRED when an ACTIVE booking is checked at or after the window start. "
+            "EXPIRED is not stored on the booking."
+        )
+    )
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str
