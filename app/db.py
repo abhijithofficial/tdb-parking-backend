@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     name TEXT NOT NULL,
     phone TEXT NOT NULL,
     spaces INTEGER NOT NULL CHECK (spaces > 0),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CANCELLED'))
 );
 
 CREATE TABLE IF NOT EXISTS booking_vehicles (
@@ -65,6 +66,24 @@ def initialise(database_path: str) -> None:
     connection = sqlite3.connect(database_path)
     try:
         connection.executescript(SCHEMA)
+        _ensure_booking_status(connection)
         connection.execute("PRAGMA journal_mode = WAL")
     finally:
         connection.close()
+
+
+def _ensure_booking_status(connection: sqlite3.Connection) -> None:
+    """Add booking status without rebuilding or clearing an existing file.
+
+    Databases created before cancellation have no status column. New rows
+    and migrated rows are ACTIVE. The booking row itself is left in place.
+    """
+    columns = connection.execute("PRAGMA table_info(bookings)").fetchall()
+    if not columns:
+        return
+    names = {column[1] for column in columns}
+    if "status" in names:
+        return
+    connection.execute(
+        "ALTER TABLE bookings ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'"
+    )

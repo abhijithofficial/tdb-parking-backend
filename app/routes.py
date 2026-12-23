@@ -14,7 +14,7 @@ from app.schemas import (
     WindowCreate,
     WindowResponse,
 )
-from app.services import create_booking, create_window, get_booking, get_window
+from app.services import cancel_booking, create_booking, create_window, get_booking, get_window
 
 router = APIRouter()
 
@@ -102,3 +102,24 @@ def read_booking(
     database_path: str = Depends(get_database_path),
 ) -> BookingResponse:
     return get_booking(database_path, booking_id)
+
+
+@router.post(
+    "/bookings/{booking_id}/cancel",
+    response_model=BookingResponse,
+    responses=_ERRORS,
+)
+def post_cancel(
+    booking_id: int,
+    request: Request,
+    database_path: str = Depends(get_database_path),
+) -> BookingResponse:
+    """Cancel one booking and release its spaces once.
+
+    A CANCELLED booking is returned unchanged, including after the window
+    start. That check comes before the start rule. An ACTIVE booking is
+    rejected with 409 window_started when the clock, read after the write
+    lock, is at or after the window's Asia/Kolkata date and start time.
+    """
+    # Sync handler: blocking SQLite work runs in a worker thread.
+    return cancel_booking(database_path, booking_id, request.app.state.clock)

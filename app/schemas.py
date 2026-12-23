@@ -146,6 +146,17 @@ class BookingResponse(BaseModel):
     vehicles: list[str]
     spaces: int
     created_at: str = Field(description="Server time when the booking was stored, with an offset.")
+    status: str = Field(
+        description=(
+            "ACTIVE while this booking holds its spaces. "
+            "CANCELLED after the spaces have been released. "
+            "A stored creation response keeps the status from that moment. "
+            "GET /bookings/{id} returns the status stored now. "
+            "POST /bookings/{id}/cancel returns a cancelled booking unchanged, "
+            "including after the window start. An ACTIVE booking at or after "
+            "the Asia/Kolkata window start is rejected with 409 window_started."
+        )
+    )
 
 
 class ErrorDetail(BaseModel):

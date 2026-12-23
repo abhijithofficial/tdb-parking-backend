@@ -3,7 +3,8 @@
 import hashlib
 import json
 import sqlite3
-from datetime import datetime
+from collections.abc import Callable
+from datetime import date, datetime, time
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,12 @@ from app.errors import ApiError
 from app.schemas import BookingCreate, BookingResponse, WindowCreate, WindowResponse
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
+ACTIVE = "ACTIVE"
+CANCELLED = "CANCELLED"
+
+
+def kolkata_now() -> datetime:
+    return datetime.now(KOLKATA)
 
 
 class StoredHttpResponse(NamedTuple):
@@ -146,10 +153,11 @@ def create_booking(
 
         cursor = connection.execute(
             """
-            INSERT INTO bookings (window_id, name, phone, spaces, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO bookings (
+                window_id, name, phone, spaces, created_at, status
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (window_id, booking.name, booking.phone, spaces, created_at),
+            (window_id, booking.name, booking.phone, spaces, created_at, ACTIVE),
         )
         booking_id = int(cursor.lastrowid)
         connection.executemany(
@@ -170,6 +178,7 @@ def create_booking(
                     vehicles=list(booking.vehicles),
                     spaces=spaces,
                     created_at=created_at,
+                    status=ACTIVE,
                 ).model_dump(mode="json")
             ),
         )
@@ -278,12 +287,110 @@ def _completed_attempt(
     return stored
 
 
+def cancel_booking(
+    database_path: str,
+    booking_id: int,
+    clock: Callable[[], datetime],
+) -> BookingResponse:
+    """Cancel one active booking before its window starts.
+
+    The clock is read after BEGIN IMMEDIATE. A CANCELLED booking is returned
+    unchanged before the start rule is applied, including when the window has
+    already started. An ACTIVE booking at or after the Asia/Kolkata start is
+    left unchanged and rejected. The first success sets CANCELLED and releases
+    the recorded space count once. The booking and its vehicles stay.
+    """
+    connection = connect(database_path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        current = _in_kolkata(clock())
+        row = connection.execute(
+            """
+            SELECT id, window_id, name, phone, spaces, created_at, status
+            FROM bookings
+            WHERE id = ?
+            """,
+            (booking_id,),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            raise ApiError(404, "booking_not_found", "Booking not found.")
+        vehicles = _vehicle_rows(connection, booking_id)
+        if row["status"] == CANCELLED:
+            cancelled = _booking_from_row(row, vehicles)
+            connection.rollback()
+            return cancelled
+
+        window = connection.execute(
+            """
+            SELECT service_date, start_time
+            FROM parking_windows
+            WHERE id = ?
+            """,
+            (row["window_id"],),
+        ).fetchone()
+        if window is None:
+            connection.rollback()
+            raise ApiError(500, "internal_error", "An unexpected error occurred.")
+        start = _window_start(window["service_date"], window["start_time"])
+        if current >= start:
+            connection.rollback()
+            raise ApiError(
+                409,
+                "window_started",
+                "An active booking cannot be cancelled at or after the window start.",
+            )
+
+        updated = connection.execute(
+            """
+            UPDATE bookings
+            SET status = ?
+            WHERE id = ? AND status = ?
+            """,
+            (CANCELLED, booking_id, ACTIVE),
+        )
+        if updated.rowcount != 1:
+            connection.rollback()
+            raise ApiError(500, "internal_error", "An unexpected error occurred.")
+        released = connection.execute(
+            """
+            UPDATE parking_windows
+            SET sold = sold - ?
+            WHERE id = ? AND sold >= ?
+            """,
+            (row["spaces"], row["window_id"], row["spaces"]),
+        )
+        if released.rowcount != 1:
+            connection.rollback()
+            raise ApiError(500, "internal_error", "An unexpected error occurred.")
+        cancelled = _booking_from_row(row, vehicles, CANCELLED)
+        connection.commit()
+    except ApiError:
+        raise
+    except sqlite3.OperationalError as exc:
+        _rollback(connection)
+        if _is_database_contention(exc):
+            raise ApiError(
+                503,
+                "database_busy",
+                "The database is busy. Retry the cancellation.",
+            ) from None
+        raise
+    except Exception:
+        _rollback(connection)
+        raise
+    finally:
+        connection.close()
+
+    return cancelled
+
+
 def get_booking(database_path: str, booking_id: int) -> BookingResponse:
     connection = connect(database_path)
     try:
         row = connection.execute(
             """
-            SELECT id, window_id, name, phone, spaces, created_at
+            SELECT id, window_id, name, phone, spaces, created_at, status
             FROM bookings
             WHERE id = ?
             """,
@@ -291,18 +398,33 @@ def get_booking(database_path: str, booking_id: int) -> BookingResponse:
         ).fetchone()
         if row is None:
             raise ApiError(404, "booking_not_found", "Booking not found.")
-        vehicles = connection.execute(
-            """
-            SELECT registration
-            FROM booking_vehicles
-            WHERE booking_id = ?
-            ORDER BY id
-            """,
-            (booking_id,),
-        ).fetchall()
+        vehicles = _vehicle_rows(connection, booking_id)
     finally:
         connection.close()
 
+    return _booking_from_row(row, vehicles)
+
+
+def _vehicle_rows(
+    connection: sqlite3.Connection,
+    booking_id: int,
+) -> list[sqlite3.Row]:
+    return connection.execute(
+        """
+        SELECT registration
+        FROM booking_vehicles
+        WHERE booking_id = ?
+        ORDER BY id
+        """,
+        (booking_id,),
+    ).fetchall()
+
+
+def _booking_from_row(
+    row: sqlite3.Row,
+    vehicles: list[sqlite3.Row],
+    status: str | None = None,
+) -> BookingResponse:
     return BookingResponse(
         id=row["id"],
         window_id=row["window_id"],
@@ -311,7 +433,27 @@ def get_booking(database_path: str, booking_id: int) -> BookingResponse:
         vehicles=[vehicle["registration"] for vehicle in vehicles],
         spaces=row["spaces"],
         created_at=row["created_at"],
+        status=status or row["status"],
     )
+
+
+def _window_start(service_date: str, start_time: str) -> datetime:
+    return datetime.combine(
+        date.fromisoformat(service_date),
+        time.fromisoformat(start_time),
+        tzinfo=KOLKATA,
+    )
+
+
+def _in_kolkata(moment: datetime) -> datetime:
+    """Compare cancellation time as an Asia/Kolkata civil time.
+
+    A naive value is the Kolkata wall time the caller already chose.
+    An aware value is converted to Kolkata.
+    """
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=KOLKATA)
+    return moment.astimezone(KOLKATA)
 
 
 def _is_database_contention(exc: sqlite3.OperationalError) -> bool:

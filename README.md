@@ -55,6 +55,20 @@ new booking. The saved result is the original creation response. A later
 creation call does not take more spaces. Vehicle order is part of the
 request. A failed attempt is not saved. Swagger describes the header.
 
+`POST /bookings/{id}/cancel` changes an `ACTIVE` booking to `CANCELLED`
+before the window start and releases that booking's recorded spaces once.
+The booking row and its vehicles stay. A second cancel returns that same
+200, including after the window has started, and does not release spaces
+again. This repeat check comes before the start rule. An `ACTIVE` booking
+is rejected with 409 `window_started` when the clock is at or after the
+window start in Asia/Kolkata. The clock is read after the write lock is
+taken. `GET /bookings/{id}` shows the status stored now. Replaying the
+original creation call still returns the original creation response.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/bookings/1/cancel
+```
+
 
 ## Test
 
