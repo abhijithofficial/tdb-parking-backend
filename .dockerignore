@@ -1,0 +1,30 @@
+# Ignore the whole build context, then put back only what the image copies.
+# A directory excluded by `**` is not walked. Re-include `app/` and
+# `app/static/` before the files inside them, or those files never return.
+**
+!requirements.txt
+!app/
+!app/**/*.py
+!app/static/
+!app/static/swagger.css
+
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.venv/
+**/.git/
+**/.idea/
+**/.vscode/
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/*.pem
+**/*.key
+**/*.p12
+**/credentials*
+**/secrets.*
+**/*.tmp
+**/*~
