@@ -22,6 +22,7 @@ Portals and gate counters share a SQLite capacity ledger. Each vehicle takes one
 2. Use its `id` to reserve one or more spaces. Send an `Idempotency-Key` for safe retries.
 3. Look up the booking by its own `id` or read the window to check remaining capacity.
 4. Cancel before the window starts to release spaces. The receipt stays with the booking.
+5. Download `GET /bookings/{id}/confirmation.pdf` with the `X-Confirmation-Token` from the booking response.
 
 Receipts use `GROUND/YYYY-YY/NNNNNN`. Each ground and financial year starts at `000001`.
 The year follows the server creation time in Asia/Kolkata, from 1 April through 31 March.
@@ -31,7 +32,13 @@ A replay returns the original creation snapshot. Check the booking for its curre
 Failures include a stable `error.code` and a readable `error.message`.
 Correct malformed JSON (400) or invalid fields (422). For conflicts (409), check the code before retrying.
 """
-TAGS = ["System Health", "Parking Windows", "Parking Bookings", "Cancellations"]
+TAGS = [
+    "System Health",
+    "Parking Windows",
+    "Parking Bookings",
+    "Cancellations",
+    "Confirmation",
+]
 SWAGGER = {
     "tryItOutEnabled": True,
     "filter": True,
@@ -188,6 +195,40 @@ def _document(schema):
             IDEMPOTENCY_CONFLICT="This idempotency key was already used with a different request.")
     _errors(reserve, 503, "Database busy. Retry with the same key.",
             database_busy="The database is busy. Retry the booking.")
+    _document_confirmation(paths)
+
+
+def _document_confirmation(paths):
+    pdf = paths["/bookings/{booking_id}/confirmation.pdf"]["get"]
+    pdf.update(
+        tags=["Confirmation"],
+        summary="Download a booking confirmation PDF",
+        description=(
+            "Returns a printable A4 PDF for one booking. Send the "
+            "`X-Confirmation-Token` from the booking response. "
+            "The download does not create a booking, take a new receipt, or change "
+            "capacity. A repeat download reprints the same QR code. "
+            "The phone number on the page is masked. "
+            "Set `PARKING_PUBLIC_BASE_URL` and `PARKING_CONFIRMATION_SECRET` "
+            "before calling this route. The QR code contains only the verification URL."
+        ),
+    )
+    for param in pdf.get("parameters", []):
+        if param.get("name") == "booking_id":
+            param.update(description="ID returned when creating the booking.", example=1)
+        if param.get("name") == "X-Confirmation-Token":
+            param["example"] = "access-token-from-the-booking-response"
+    _errors(pdf, 403, "Missing or wrong confirmation token", confirmation_forbidden=(
+        "The confirmation token is missing or not valid for this booking."
+    ))
+    _errors(pdf, 404, "Unknown booking", booking_not_found="Booking not found.")
+    _errors(pdf, 422, "Invalid booking ID", validation_error=(
+        "path.booking_id: Input should be a valid integer, unable to parse string as an integer"
+    ))
+    _errors(pdf, 500, "Missing configuration or unexpected failure",
+            configuration_error="PARKING_PUBLIC_BASE_URL is not configured.",
+            internal_error="An unexpected error occurred.")
+    _errors(pdf, 503, "Database busy", database_busy="The database is busy. Retry the download.")
 
 
 def install_documentation(app: FastAPI) -> None:

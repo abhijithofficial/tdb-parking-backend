@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS bookings (
     spaces INTEGER NOT NULL CHECK (spaces > 0),
     created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CANCELLED')),
-    receipt TEXT NOT NULL UNIQUE
+    receipt TEXT NOT NULL UNIQUE,
+    verification_token TEXT,
+    verification_token_hash TEXT
 );
 
 CREATE TABLE IF NOT EXISTS booking_vehicles (
@@ -81,6 +83,7 @@ def initialise(database_path: str) -> None:
         connection.executescript(SCHEMA)
         _ensure_booking_status(connection)
         _ensure_receipts(connection)
+        _ensure_verification_tokens(connection)
         connection.execute("PRAGMA journal_mode = WAL")
     finally:
         connection.close()
@@ -101,6 +104,31 @@ def _ensure_booking_status(connection: sqlite3.Connection) -> None:
     connection.execute(
         "ALTER TABLE bookings ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'"
     )
+
+
+def _ensure_verification_tokens(connection: sqlite3.Connection) -> None:
+    """Add the QR token columns without rewriting bookings or receipts.
+
+    Existing rows stay NULL until a confirmation PDF is downloaded. The hash
+    is unique so a token maps to one booking. SQLite allows many NULLs.
+    """
+    columns = connection.execute("PRAGMA table_info(bookings)").fetchall()
+    if not columns:
+        return
+    names = {column[1] for column in columns}
+    if "verification_token" not in names:
+        connection.execute("ALTER TABLE bookings ADD COLUMN verification_token TEXT")
+    if "verification_token_hash" not in names:
+        connection.execute(
+            "ALTER TABLE bookings ADD COLUMN verification_token_hash TEXT"
+        )
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS bookings_verification_token_hash
+        ON bookings (verification_token_hash)
+        """
+    )
+    connection.commit()
 
 
 def _ensure_receipts(connection: sqlite3.Connection) -> None:
