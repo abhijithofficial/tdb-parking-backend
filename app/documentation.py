@@ -134,9 +134,9 @@ def _document(schema):
         reserve, TAGS[2], "Reserve parking for one or more vehicles",
         "Provide a nonblank name, a phone with 8–15 digits and at least one registration. "
         "Registrations must be nonblank and distinct after trimming and uppercasing. "
-        "A registration already held by an active booking on this window is rejected, "
-        "so it does not take another space. A different registration is accepted while "
-        "capacity remains. Cancelling the booking frees that registration. "
+        "A registration already held by any active booking is rejected, including on "
+        "another window, so it does not take another space. A different registration "
+        "is accepted while capacity remains. Cancelling the booking frees that registration. "
         "Extra fields are rejected.\n\n"
         "**Capacity.** SQLite starts a write transaction with `BEGIN IMMEDIATE`. "
         "A conditional update checks `sold + spaces <= capacity` even under concurrent "
@@ -196,7 +196,7 @@ def _document(schema):
             validation_error="vehicles: Value error, duplicate registration KL11AB1234")
     _errors(reserve, 409, "Insufficient space, vehicle already booked, or key reused for a different request",
             insufficient_capacity="Not enough parking spaces remain.",
-            vehicle_already_booked="Vehicle KL01AB1001 is already booked on this window.",
+            vehicle_already_booked="Vehicle KL01AB1001 is already booked.",
             IDEMPOTENCY_CONFLICT="This idempotency key was already used with a different request.")
     _errors(reserve, 503, "Database busy. Retry with the same key.",
             database_busy="The database is busy. Retry the booking.")
