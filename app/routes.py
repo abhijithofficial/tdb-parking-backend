@@ -79,12 +79,19 @@ def read_idempotency_key(
 def post_booking(
     window_id: int,
     body: BookingCreate,
+    request: Request,
     database_path: str = Depends(get_database_path),
     idempotency_key: str | None = Depends(read_idempotency_key),
 ) -> Response:
     # Sync handler: blocking SQLite work runs in a worker thread.
     # The body is the stored creation snapshot, including on a replay.
-    stored = create_booking(database_path, window_id, body, idempotency_key)
+    stored = create_booking(
+        database_path,
+        window_id,
+        body,
+        idempotency_key,
+        request.app.state.clock,
+    )
     return Response(
         content=stored.body,
         status_code=stored.status_code,

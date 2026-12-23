@@ -33,9 +33,45 @@ Set `PARKING_DATABASE_PATH` to use another file.
 
 `GET /health` returns `{"status": "ok"}`.
 
-Window date and start time are Asia/Kolkata wall-clock values. A booking
-stores one space per vehicle registration. `sold` never exceeds `capacity`,
-and `remaining` is `capacity - sold`.
+## Database
+
+A fresh checkout contains no database file. The first process creates
+`parking.db`, or the file named by `PARKING_DATABASE_PATH`, and adds the
+tables it needs. The application does not delete, rename, or empty an
+existing database.
+
+A file created by an earlier version is kept. Missing columns are added.
+Bookings that have no receipt, including cancelled bookings, are numbered in
+`created_at` order and then `id` order. Each stored creation response is
+updated to that same receipt. A counter is never moved backward. Delete the
+local file yourself only when you intend to discard that data.
+
+## Assumptions
+
+- Window date and start time are Asia/Kolkata wall-clock values. `06:00` and
+  `06:00:00` are the same window.
+- A booking stores one space per vehicle registration. `sold` never exceeds
+  `capacity`, and `remaining` is `capacity - sold`.
+- The financial year comes from the server time when the booking is stored,
+  in Asia/Kolkata. It does not come from the parking date. The year runs from
+  1 April through 31 March. `31 March 2027 23:59:59` is `2026-27`. `1 April
+  2027 00:00:00` is `2027-28`.
+- A receipt is `GROUND/YYYY-YY/NNNNNN`. The ground code is the canonical
+  uppercase code stored on the window. Each ground and financial year starts
+  at `000001`. The same ground shares one sequence across windows.
+- Cancellation keeps the receipt. A retry with the same idempotency key
+  returns the original receipt and does not take another number.
+- One optional `Idempotency-Key` is trimmed and case-sensitive. Without it,
+  each call is a new booking. The key is globally unique in this service.
+  The saved result is the original creation response. Vehicle order is part
+  of the request and is not sorted. A failed attempt is not saved.
+- `POST /bookings/{id}/cancel` releases an active booking's recorded spaces
+  once, before the window start. A repeated cancel returns that same 200,
+  including after the start, and does not release spaces again. That repeat
+  check comes before the start rule. An active booking at or after the start
+  is 409 `window_started`. The clock is read after the write lock.
+
+## Examples
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/windows \
@@ -46,29 +82,23 @@ curl -s -X POST http://127.0.0.1:8000/windows/1/bookings \
   -H 'content-type: application/json' \
   -H 'Idempotency-Key: booking-asha-001' \
   -d '{"name":"Asha Nair","phone":"9876543210","vehicles":["kl01ab1001","kl01ab1002","kl01ab1003"]}'
-```
 
-Send the same `Idempotency-Key` and the same request to retry that booking.
-The key is optional, trimmed, and case-sensitive. Without it, each call is a
-new booking. The saved result is the original creation response. A later
-`GET /windows/{id}` shows the current `sold` and `remaining`. Repeating the
-creation call does not take more spaces. Vehicle order is part of the
-request. A failed attempt is not saved. Swagger describes the header.
+curl -s http://127.0.0.1:8000/bookings/1
 
-`POST /bookings/{id}/cancel` changes an `ACTIVE` booking to `CANCELLED`
-before the window start and releases that booking's recorded spaces once.
-The booking row and its vehicles stay. A second cancel returns that same
-200, including after the window has started, and does not release spaces
-again. This repeat check comes before the start rule. An `ACTIVE` booking
-is rejected with 409 `window_started` when the clock is at or after the
-window start in Asia/Kolkata. The clock is read after the write lock is
-taken. `GET /bookings/{id}` shows the status stored now. Replaying the
-original creation call still returns the original creation response.
-
-```bash
 curl -s -X POST http://127.0.0.1:8000/bookings/1/cancel
 ```
 
+The creation response, the booking GET, and a retry of the same key all
+include `receipt`. The first NLK booking stored in financial year 2026-27 is
+`NLK/2026-27/000001`. `GET /windows/{id}` shows the current `sold` and
+`remaining`. Swagger describes the idempotency header and the receipt.
+
+## Pull requests
+
+- [P1 | Parking booking API](https://github.com/abhijithofficial/tdb-parking-backend/pull/1)
+- [P2 | No overbooking](https://github.com/abhijithofficial/tdb-parking-backend/pull/2)
+- [P3 | Safe retries](https://github.com/abhijithofficial/tdb-parking-backend/pull/3)
+- [P4 | Cancellation](https://github.com/abhijithofficial/tdb-parking-backend/pull/4)
 
 ## Test
 

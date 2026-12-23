@@ -1,7 +1,6 @@
 """Window and booking commands."""
 
 import hashlib
-import json
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, time
@@ -10,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from app.db import connect
 from app.errors import ApiError
+from app.receipts import canonical_json, financial_year, format_receipt
 from app.schemas import BookingCreate, BookingResponse, WindowCreate, WindowResponse
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
@@ -107,15 +107,19 @@ def create_booking(
     window_id: int,
     booking: BookingCreate,
     idempotency_key: str | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> StoredHttpResponse:
     """Reserve spaces and store the booking in one transaction.
 
     A replay is decided after BEGIN IMMEDIATE and before sold changes.
-    Only a successful booking is stored under the key. sold increases only
-    when the row still has room. A later failure rolls the increment back.
+    The receipt counter changes only after that replay and the capacity
+    update. The clock is read then, in Asia/Kolkata, and supplies both
+    ``created_at`` and the financial year. A later failure rolls capacity,
+    the counter, and the booking back together. A retry returns the stored
+    receipt and does not take another number.
     """
     spaces = len(booking.vehicles)
-    created_at = datetime.now(KOLKATA).isoformat(timespec="seconds")
+    now = clock or kolkata_now
     fingerprint = (
         None
         if idempotency_key is None
@@ -151,13 +155,31 @@ def create_booking(
                 "Not enough parking spaces remain.",
             )
 
+        window = connection.execute(
+            "SELECT ground_code FROM parking_windows WHERE id = ?",
+            (window_id,),
+        ).fetchone()
+        if window is None:
+            connection.rollback()
+            raise ApiError(500, "internal_error", "An unexpected error occurred.")
+        moment = _in_kolkata(now())
+        created_at = moment.isoformat(timespec="seconds")
+        receipt = _allocate_receipt(connection, window["ground_code"], moment)
         cursor = connection.execute(
             """
             INSERT INTO bookings (
-                window_id, name, phone, spaces, created_at, status
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                window_id, name, phone, spaces, created_at, status, receipt
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (window_id, booking.name, booking.phone, spaces, created_at, ACTIVE),
+            (
+                window_id,
+                booking.name,
+                booking.phone,
+                spaces,
+                created_at,
+                ACTIVE,
+                receipt,
+            ),
         )
         booking_id = int(cursor.lastrowid)
         connection.executemany(
@@ -178,6 +200,7 @@ def create_booking(
                     vehicles=list(booking.vehicles),
                     spaces=spaces,
                     created_at=created_at,
+                    receipt=receipt,
                     status=ACTIVE,
                 ).model_dump(mode="json")
             ),
@@ -232,12 +255,32 @@ def create_booking(
 
 
 def _json_text(payload: object) -> str:
-    return json.dumps(
-        payload,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    )
+    return canonical_json(payload)
+
+
+def _allocate_receipt(
+    connection: sqlite3.Connection,
+    ground_code: str,
+    moment: datetime,
+) -> str:
+    """Insert or increment the ground/year counter and return its receipt.
+
+    ``RETURNING`` reads the value in this transaction, before commit.
+    """
+    if ground_code != ground_code.strip().upper() or not ground_code:
+        raise ApiError(500, "internal_error", "An unexpected error occurred.")
+    year = financial_year(moment)
+    row = connection.execute(
+        """
+        INSERT INTO receipt_counters (ground_code, financial_year, last_value)
+        VALUES (?, ?, 1)
+        ON CONFLICT(ground_code, financial_year)
+        DO UPDATE SET last_value = last_value + 1
+        RETURNING last_value
+        """,
+        (ground_code, year),
+    ).fetchone()
+    return format_receipt(ground_code, year, int(row["last_value"]))
 
 
 def _replay_or_none(
@@ -306,7 +349,7 @@ def cancel_booking(
         current = _in_kolkata(clock())
         row = connection.execute(
             """
-            SELECT id, window_id, name, phone, spaces, created_at, status
+            SELECT id, window_id, name, phone, spaces, created_at, status, receipt
             FROM bookings
             WHERE id = ?
             """,
@@ -390,7 +433,7 @@ def get_booking(database_path: str, booking_id: int) -> BookingResponse:
     try:
         row = connection.execute(
             """
-            SELECT id, window_id, name, phone, spaces, created_at, status
+            SELECT id, window_id, name, phone, spaces, created_at, status, receipt
             FROM bookings
             WHERE id = ?
             """,
@@ -433,6 +476,7 @@ def _booking_from_row(
         vehicles=[vehicle["registration"] for vehicle in vehicles],
         spaces=row["spaces"],
         created_at=row["created_at"],
+        receipt=row["receipt"],
         status=status or row["status"],
     )
 

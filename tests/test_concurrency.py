@@ -2,12 +2,15 @@
 
 import asyncio
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 import pytest
 
 from app.main import create_app
+from app.receipts import financial_year
+from app.services import KOLKATA
 
 REQUESTS = 50
 CAPACITY = 10
@@ -83,6 +86,8 @@ async def _book_from_two_instances(database_path: Path, attempt: int) -> None:
         assert fetched.status_code == 200
         assert fetched.json()["sold"] == CAPACITY
         assert fetched.json()["remaining"] == 0
+        receipts = [response.json()["receipt"] for response in created_responses]
+        assert sorted(receipts) == _expected_receipts()
 
     _assert_persisted(database_path, window_id)
 
@@ -97,9 +102,18 @@ def _assert_persisted(database_path: Path, window_id: int) -> None:
         bookings = connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
         spaces = connection.execute("SELECT COALESCE(SUM(spaces), 0) FROM bookings").fetchone()[0]
         vehicles = connection.execute("SELECT COUNT(*) FROM booking_vehicles").fetchone()[0]
+        stored_receipts = {
+            row[0] for row in connection.execute("SELECT receipt FROM bookings")
+        }
     finally:
         connection.close()
     assert sold == CAPACITY
     assert bookings == CAPACITY
     assert spaces == CAPACITY
     assert vehicles == CAPACITY
+    assert stored_receipts == set(_expected_receipts())
+
+
+def _expected_receipts() -> list[str]:
+    year = financial_year(datetime.now(KOLKATA))
+    return [f"NLK/{year}/{number:06d}" for number in range(1, CAPACITY + 1)]

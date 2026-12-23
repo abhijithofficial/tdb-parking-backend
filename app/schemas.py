@@ -57,6 +57,8 @@ class WindowCreate(BaseModel):
         cleaned = value.strip().upper()
         if not cleaned:
             raise ValueError("must not be blank")
+        if "/" in cleaned:
+            raise ValueError("must not contain /")
         return cleaned
 
     @field_validator("start_time")
@@ -146,6 +148,14 @@ class BookingResponse(BaseModel):
     vehicles: list[str]
     spaces: int
     created_at: str = Field(description="Server time when the booking was stored, with an offset.")
+    receipt: str = Field(
+        description=(
+            "GROUND/YYYY-YY/NNNNNN. The year is the Indian financial year of "
+            "the server creation time in Asia/Kolkata, not the parking date. "
+            "Each ground and year counts from 000001. Cancellation keeps the "
+            "number. A retry returns this same value."
+        )
+    )
     status: str = Field(
         description=(
             "ACTIVE while this booking holds its spaces. "
