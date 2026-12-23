@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS booking_vehicles (
     booking_id INTEGER NOT NULL REFERENCES bookings (id),
     registration TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    idempotency_key TEXT PRIMARY KEY,
+    request_fingerprint TEXT NOT NULL,
+    response_status INTEGER NOT NULL,
+    response_body TEXT NOT NULL,
+    booking_id INTEGER NOT NULL REFERENCES bookings (id)
+);
 """
 
 

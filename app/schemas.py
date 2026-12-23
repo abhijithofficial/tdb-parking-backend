@@ -5,6 +5,17 @@ from datetime import time as WallTime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+IDEMPOTENCY_KEY_RULE = (
+    "Optional. Reuse one nonblank key to retry the same booking. "
+    "The key is trimmed, case-sensitive, and globally unique for this service. "
+    "Omit the header to create a new booking. "
+    "The fingerprint is the SHA-256 of the validated request as deterministic JSON, "
+    "including the window id. Vehicle order is part of that request and is not sorted. "
+    "The same key and fingerprint return the original 201 body and do not take more spaces. "
+    "The same key with a different request returns 409 IDEMPOTENCY_CONFLICT. "
+    "Failed attempts are not saved."
+)
+
 PHONE_RULE = (
     "Trimmed string. One optional leading + is allowed. "
     "The remaining characters must be digits, spaces, hyphens, or parentheses. "
