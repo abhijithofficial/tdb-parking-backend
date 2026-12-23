@@ -26,7 +26,7 @@ def financial_year(moment: datetime) -> str:
 
 def format_receipt(ground_code: str, year: str, number: int) -> str:
     """Format ``GROUND/YYYY-YY/NNNNNN``. Numbers start at 000001."""
-    if ground_code != ground_code.strip().upper() or not ground_code:
+    if "/" in ground_code or ground_code != ground_code.strip().upper() or not ground_code:
         raise ValueError("ground code must already be canonical")
     if number < 1:
         raise ValueError("receipt numbers start at 1")

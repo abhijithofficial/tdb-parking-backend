@@ -23,6 +23,19 @@ MARCH = datetime(2027, 3, 31, 23, 59, 59, tzinfo=KOLKATA)
 APRIL = datetime(2027, 4, 1, 0, 0, tzinfo=KOLKATA)
 
 
+def test_a_slash_in_the_ground_code_is_rejected(client) -> None:
+    rejected = client.post("/windows", json={**WINDOW, "ground_code": "nl/k"})
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "validation_error"
+    create_app(client.database_path, lambda: MARCH)
+    connection = sqlite3.connect(client.database_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM parking_windows").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
 def test_financial_year_changes_at_april_in_kolkata() -> None:
     assert financial_year(MARCH) == "2026-27"
     assert financial_year(APRIL) == "2027-28"

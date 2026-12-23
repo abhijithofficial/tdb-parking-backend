@@ -57,6 +57,8 @@ class WindowCreate(BaseModel):
         cleaned = value.strip().upper()
         if not cleaned:
             raise ValueError("must not be blank")
+        if "/" in cleaned:
+            raise ValueError("must not contain /")
         return cleaned
 
     @field_validator("start_time")
