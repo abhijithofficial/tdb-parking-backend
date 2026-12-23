@@ -11,6 +11,7 @@ from datetime import datetime
 from fastapi import FastAPI
 
 from app.db import initialise
+from app.documentation import install_documentation
 from app.errors import install_error_handlers
 from app.routes import router
 from app.services import kolkata_now
@@ -32,11 +33,7 @@ def create_app(
     if database_path is None:
         database_path = os.environ.get("PARKING_DATABASE_PATH", DEFAULT_DATABASE_PATH)
 
-    app = FastAPI(
-        title="TDB Parking Booking",
-        summary="Shared parking capacity for portals and gate counters.",
-        version="0.1.0",
-    )
+    app = FastAPI(docs_url=None)
     app.state.database_path = os.fspath(database_path)
     app.state.clock = clock or kolkata_now
     initialise(app.state.database_path)
@@ -47,6 +44,7 @@ def create_app(
     def health() -> Mapping[str, str]:
         return {"status": "ok"}
 
+    install_documentation(app)
     return app
 
 
