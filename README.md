@@ -1,6 +1,10 @@
 # TDB Parking Backend
 
-[![TDB Parking Backend CI](https://github.com/abhijithofficial/tdb-parking-backend/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhijithofficial/tdb-parking-backend/actions/workflows/ci.yml)
+[![CI](https://github.com/abhijithofficial/tdb-parking-backend/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhijithofficial/tdb-parking-backend/actions/workflows/ci.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![FastAPI 0.168.4](https://img.shields.io/badge/FastAPI-0.168.4-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Pydantic 2.14.4](https://img.shields.io/badge/Pydantic-2.14.4-E92063?logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 
 Booking service for pilgrim vehicle parking under the Travancore Devaswom Board.
 A parking ground sells a fixed number of spaces for a time window. Online portals
