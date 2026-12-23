@@ -44,8 +44,17 @@ curl -s -X POST http://127.0.0.1:8000/windows \
 
 curl -s -X POST http://127.0.0.1:8000/windows/1/bookings \
   -H 'content-type: application/json' \
+  -H 'Idempotency-Key: booking-asha-001' \
   -d '{"name":"Asha Nair","phone":"9876543210","vehicles":["kl01ab1001","kl01ab1002","kl01ab1003"]}'
 ```
+
+Send the same `Idempotency-Key` and the same request to retry that booking.
+The key is optional, trimmed, and case-sensitive. Without it, each call is a
+new booking. The saved result is the original creation response. A later
+`GET /windows/{id}` shows the current `sold` and `remaining`. Repeating the
+creation call does not take more spaces. Vehicle order is part of the
+request. A failed attempt is not saved. Swagger describes the header.
+
 
 ## Test
 

@@ -1,8 +1,13 @@
 """HTTP routes for windows and bookings."""
 
-from fastapi import APIRouter, Depends, Request
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import Response
+
+from app.errors import ApiError
 from app.schemas import (
+    IDEMPOTENCY_KEY_RULE,
     BookingCreate,
     BookingResponse,
     ErrorResponse,
@@ -51,19 +56,40 @@ def read_window(
     return get_window(database_path, window_id)
 
 
+def read_idempotency_key(
+    idempotency_key: Annotated[
+        str | None,
+        Header(alias="Idempotency-Key", description=IDEMPOTENCY_KEY_RULE),
+    ] = None,
+) -> str | None:
+    if idempotency_key is None:
+        return None
+    trimmed = idempotency_key.strip()
+    if not trimmed:
+        raise ApiError(422, "validation_error", "Idempotency-Key must not be blank.")
+    return trimmed
+
+
 @router.post(
     "/windows/{window_id}/bookings",
     status_code=201,
-    response_model=BookingResponse,
-    responses=_ERRORS,
+    response_model=None,
+    responses={201: {"model": BookingResponse}, **_ERRORS},
 )
 def post_booking(
     window_id: int,
     body: BookingCreate,
     database_path: str = Depends(get_database_path),
-) -> BookingResponse:
+    idempotency_key: str | None = Depends(read_idempotency_key),
+) -> Response:
     # Sync handler: blocking SQLite work runs in a worker thread.
-    return create_booking(database_path, window_id, body)
+    # The body is the stored creation snapshot, including on a replay.
+    stored = create_booking(database_path, window_id, body, idempotency_key)
+    return Response(
+        content=stored.body,
+        status_code=stored.status_code,
+        media_type="application/json",
+    )
 
 
 @router.get(

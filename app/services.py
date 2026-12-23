@@ -1,7 +1,10 @@
 """Window and booking commands."""
 
+import hashlib
+import json
 import sqlite3
 from datetime import datetime
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from app.db import connect
@@ -9,6 +12,27 @@ from app.errors import ApiError
 from app.schemas import BookingCreate, BookingResponse, WindowCreate, WindowResponse
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
+
+
+class StoredHttpResponse(NamedTuple):
+    status_code: int
+    body: str
+
+
+def request_fingerprint(window_id: int, booking: BookingCreate) -> str:
+    """Hash the validated booking request.
+
+    Vehicle order is kept. Object keys are sorted so the hash does not
+    depend on field order. A reversed vehicle list is a different request.
+    """
+    canonical = {
+        "name": booking.name,
+        "phone": booking.phone,
+        "vehicles": list(booking.vehicles),
+        "window_id": window_id,
+    }
+    encoded = _json_text(canonical).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def create_window(database_path: str, window: WindowCreate) -> WindowResponse:
@@ -75,18 +99,29 @@ def create_booking(
     database_path: str,
     window_id: int,
     booking: BookingCreate,
-) -> BookingResponse:
+    idempotency_key: str | None = None,
+) -> StoredHttpResponse:
     """Reserve spaces and store the booking in one transaction.
 
-    sold increases only when the row still has room. A later failure rolls
-    the increment back. Missing windows and a full window are told apart
-    after that conditional update.
+    A replay is decided after BEGIN IMMEDIATE and before sold changes.
+    Only a successful booking is stored under the key. sold increases only
+    when the row still has room. A later failure rolls the increment back.
     """
     spaces = len(booking.vehicles)
     created_at = datetime.now(KOLKATA).isoformat(timespec="seconds")
+    fingerprint = (
+        None
+        if idempotency_key is None
+        else request_fingerprint(window_id, booking)
+    )
     connection = connect(database_path)
     try:
         connection.execute("BEGIN IMMEDIATE")
+        if idempotency_key is not None and fingerprint is not None:
+            replay = _replay_or_none(connection, idempotency_key, fingerprint)
+            if replay is not None:
+                return replay
+
         updated = connection.execute(
             """
             UPDATE parking_windows
@@ -124,8 +159,50 @@ def create_booking(
             """,
             [(booking_id, registration) for registration in booking.vehicles],
         )
+        stored = StoredHttpResponse(
+            201,
+            _json_text(
+                BookingResponse(
+                    id=booking_id,
+                    window_id=window_id,
+                    name=booking.name,
+                    phone=booking.phone,
+                    vehicles=list(booking.vehicles),
+                    spaces=spaces,
+                    created_at=created_at,
+                ).model_dump(mode="json")
+            ),
+        )
+        if idempotency_key is not None and fingerprint is not None:
+            connection.execute(
+                """
+                INSERT INTO idempotency_keys (
+                    idempotency_key,
+                    request_fingerprint,
+                    response_status,
+                    response_body,
+                    booking_id
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    idempotency_key,
+                    fingerprint,
+                    stored.status_code,
+                    stored.body,
+                    booking_id,
+                ),
+            )
         connection.commit()
     except ApiError:
+        raise
+    except sqlite3.IntegrityError as exc:
+        _rollback(connection)
+        if (
+            idempotency_key is not None
+            and fingerprint is not None
+            and "idempotency_keys" in str(exc)
+        ):
+            return _completed_attempt(database_path, idempotency_key, fingerprint)
         raise
     except sqlite3.OperationalError as exc:
         _rollback(connection)
@@ -142,15 +219,63 @@ def create_booking(
     finally:
         connection.close()
 
-    return BookingResponse(
-        id=booking_id,
-        window_id=window_id,
-        name=booking.name,
-        phone=booking.phone,
-        vehicles=list(booking.vehicles),
-        spaces=spaces,
-        created_at=created_at,
+    return stored
+
+
+def _json_text(payload: object) -> str:
+    return json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
     )
+
+
+def _replay_or_none(
+    connection: sqlite3.Connection,
+    idempotency_key: str,
+    fingerprint: str,
+) -> StoredHttpResponse | None:
+    """Return a stored success, or raise a conflict. Rollback before either."""
+    row = connection.execute(
+        """
+        SELECT request_fingerprint, response_status, response_body
+        FROM idempotency_keys
+        WHERE idempotency_key = ?
+        """,
+        (idempotency_key,),
+    ).fetchone()
+    if row is None:
+        return None
+    stored_fingerprint = row["request_fingerprint"]
+    stored_status = int(row["response_status"])
+    stored_body = row["response_body"]
+    connection.rollback()
+    if stored_fingerprint != fingerprint:
+        raise ApiError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            "This idempotency key was already used with a different request.",
+        )
+    return StoredHttpResponse(stored_status, stored_body)
+
+
+def _completed_attempt(
+    database_path: str,
+    idempotency_key: str,
+    fingerprint: str,
+) -> StoredHttpResponse:
+    connection = connect(database_path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        stored = _replay_or_none(connection, idempotency_key, fingerprint)
+        if stored is None:
+            connection.rollback()
+    finally:
+        connection.close()
+    if stored is None:
+        raise ApiError(500, "internal_error", "An unexpected error occurred.")
+    return stored
 
 
 def get_booking(database_path: str, booking_id: int) -> BookingResponse:
