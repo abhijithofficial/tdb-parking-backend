@@ -124,6 +124,91 @@ def test_invalid_values_use_the_error_shape(client) -> None:
     assert client.get(f"/windows/{window_id}").json()["sold"] == 0
 
 
+def test_one_window_accepts_a_new_vehicle_and_rejects_a_repeat(client) -> None:
+    client.app.state.clock = lambda: datetime(2026, 4, 1, 10, 0, tzinfo=KOLKATA)
+    assert client.post("/windows", json=WINDOW).status_code == 201
+    other = client.post("/windows", json={**WINDOW, "date": "2026-04-11"})
+    assert other.status_code == 201
+    first = client.post(
+        "/windows/1/bookings",
+        json={
+            "name": "Asha Nair",
+            "phone": "9876543210",
+            "vehicles": ["kl01ab1001", "KL01AB1002"],
+        },
+        headers={"Idempotency-Key": "asha-vehicles"},
+    )
+    assert first.status_code == 201
+    replay = client.post(
+        "/windows/1/bookings",
+        json={
+            "name": "Asha Nair",
+            "phone": "9876543210",
+            "vehicles": ["kl01ab1001", "KL01AB1002"],
+        },
+        headers={"Idempotency-Key": "asha-vehicles"},
+    )
+    assert replay.json() == first.json()
+
+    overlap = client.post(
+        "/windows/1/bookings",
+        json={
+            "name": "Ravi Menon",
+            "phone": "9847011111",
+            "vehicles": ["KL09ZZ0001", "kl01ab1002", "KL01AB1001"],
+        },
+        headers={"Idempotency-Key": "ravi-overlap"},
+    )
+    assert_error(overlap, 409, "vehicle_already_booked")
+    assert overlap.json()["error"]["message"] == (
+        "Vehicles KL01AB1002, KL01AB1001 are already booked on this window."
+    )
+
+    fresh = client.post(
+        "/windows/1/bookings",
+        json={
+            "name": "Ravi Menon",
+            "phone": "9847011111",
+            "vehicles": ["KL09ZZ0001"],
+        },
+        headers={"Idempotency-Key": "ravi-fresh"},
+    )
+    assert fresh.status_code == 201
+    other_day = client.post(
+        f"/windows/{other.json()['id']}/bookings",
+        json={
+            "name": "Asha Nair",
+            "phone": "9876543210",
+            "vehicles": ["KL01AB1001"],
+        },
+        headers={"Idempotency-Key": "asha-other-day"},
+    )
+    assert other_day.status_code == 201
+    assert client.get("/windows/1").json()["sold"] == 3
+    connection = sqlite3.connect(client.database_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] == 3
+        assert connection.execute(
+            "SELECT last_value FROM receipt_counters"
+        ).fetchone()[0] == 3
+    finally:
+        connection.close()
+
+    cancelled = client.post(f"/bookings/{first.json()['id']}/cancel")
+    assert cancelled.status_code == 200
+    again = client.post(
+        "/windows/1/bookings",
+        json={
+            "name": "Meera Das",
+            "phone": "9000000003",
+            "vehicles": ["KL01AB1001"],
+        },
+        headers={"Idempotency-Key": "meera-after-cancel"},
+    )
+    assert again.status_code == 201
+    assert client.get("/windows/1").json()["sold"] == 2
+
+
 def test_duplicate_window_is_a_conflict(client) -> None:
     assert client.post("/windows", json=WINDOW).status_code == 201
     duplicate = client.post(

@@ -112,11 +112,14 @@ def create_booking(
     """Reserve spaces and store the booking in one transaction.
 
     A replay is decided after BEGIN IMMEDIATE and before sold changes.
-    The receipt counter changes only after that replay and the capacity
-    update. The clock is read then, in Asia/Kolkata, and supplies both
-    ``created_at`` and the financial year. A later failure rolls capacity,
-    the counter, and the booking back together. A retry returns the stored
-    receipt and does not take another number.
+    An active registration already stored on this window is rejected before
+    sold changes, so a repeat vehicle does not take a space. A cancelled
+    registration can be booked again. The receipt counter changes only after
+    that replay, the vehicle check, and the capacity update. The clock is
+    read then, in Asia/Kolkata, and supplies both ``created_at`` and the
+    financial year. A later failure rolls capacity, the counter, and the
+    booking back together. A retry returns the stored receipt and does not
+    take another number.
     """
     spaces = len(booking.vehicles)
     now = clock or kolkata_now
@@ -132,6 +135,15 @@ def create_booking(
             replay = _replay_or_none(connection, idempotency_key, fingerprint)
             if replay is not None:
                 return replay
+
+        taken = _active_registrations(connection, window_id, booking.vehicles)
+        if taken:
+            connection.rollback()
+            raise ApiError(
+                409,
+                "vehicle_already_booked",
+                _vehicle_conflict_message(taken),
+            )
 
         updated = connection.execute(
             """
@@ -252,6 +264,39 @@ def create_booking(
         connection.close()
 
     return stored
+
+
+def _active_registrations(
+    connection: sqlite3.Connection,
+    window_id: int,
+    registrations: list[str],
+) -> list[str]:
+    """Return requested registrations that an active booking already holds.
+
+    The caller is inside BEGIN IMMEDIATE, so a concurrent insert of the same
+    registration cannot commit between this read and the booking insert.
+    """
+    placeholders = ", ".join("?" for _ in registrations)
+    rows = connection.execute(
+        f"""
+        SELECT booking_vehicles.registration
+        FROM booking_vehicles
+        JOIN bookings ON bookings.id = booking_vehicles.booking_id
+        WHERE bookings.window_id = ?
+          AND bookings.status = ?
+          AND booking_vehicles.registration IN ({placeholders})
+        """,
+        (window_id, ACTIVE, *registrations),
+    ).fetchall()
+    taken = {row["registration"] for row in rows}
+    return [registration for registration in registrations if registration in taken]
+
+
+def _vehicle_conflict_message(registrations: list[str]) -> str:
+    listed = ", ".join(registrations)
+    if len(registrations) == 1:
+        return f"Vehicle {listed} is already booked on this window."
+    return f"Vehicles {listed} are already booked on this window."
 
 
 def _json_text(payload: object) -> str:
